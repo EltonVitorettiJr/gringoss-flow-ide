@@ -1,9 +1,11 @@
+/** biome-ignore-all lint/style/noNonNullAssertion: <> */
 import type { DayRule, Service } from "../types";
 import { toMin } from "./schedule";
 
 export type ApiRule = {
   id: string;
   dayOfWeek: number;
+  exceptionDate?: string | null;
   openTime: string;
   closeTime: string;
   breakStart?: string | null;
@@ -37,8 +39,10 @@ export function parseTime(v: string): string {
 /** Uma linha por dia na API -> janelas no front (a pausa vira o intervalo entre duas janelas). */
 export function rulesFromApi(rows: ApiRule[]): DayRule[] {
   return dayNames.map(({ day, label, short }) => {
-    const row = rows.find((r) => r.dayOfWeek === day);
-    if (!row) return { day, label, short, open: false, windows: [] };
+    const exceptions = rows.filter((r) => r.dayOfWeek === day && r.exceptionDate).map((r) => ({ id: r.id, ruleId: r.id, date: r.exceptionDate!, start: parseTime(r.openTime), end: parseTime(r.closeTime) }));
+    const row = rows.find((r) => r.dayOfWeek === day && !r.exceptionDate);
+    if (day === 0) return { day, label, short, open: false, windows: [], exceptions, ruleId: row?.id };
+    if (!row) return { day, label, short, open: false, windows: [], exceptions };
     const open = parseTime(row.openTime);
     const close = parseTime(row.closeTime);
     const bs = row.breakStart ? parseTime(row.breakStart) : null;
@@ -46,11 +50,11 @@ export function rulesFromApi(rows: ApiRule[]): DayRule[] {
     const windows =
       bs && be
         ? [
-            { id: `${row.id}-a`, start: open, end: bs },
-            { id: `${row.id}-b`, start: be, end: close },
-          ]
+          { id: `${row.id}-a`, start: open, end: bs },
+          { id: `${row.id}-b`, start: be, end: close },
+        ]
         : [{ id: `${row.id}-a`, start: open, end: close }];
-    return { day, label, short, open: true, ruleId: row.id, windows };
+    return { day, label, short, open: true, ruleId: row.id, windows, exceptions };
   });
 }
 

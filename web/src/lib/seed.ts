@@ -25,10 +25,10 @@ export const seedServices: Service[] = [
 ];
 
 export const seedGeneral: GeneralRules = {
-  bufferMin: 10,
+  bufferMin: 0,
   minAdvanceHours: 2,
-  bookingLimitDays: 30,
-  maxPerClientPerDay: 2,
+  bookingLimitDays: 60,
+  maxPerClientPerDay: 0,
 };
 
 const a = (id: string, day: number, start: string, serviceId: string): Appointment => ({ id, day, start, serviceId });

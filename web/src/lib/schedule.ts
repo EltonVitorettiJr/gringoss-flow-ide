@@ -1,3 +1,4 @@
+/** biome-ignore-all lint/suspicious/useIterableCallbackReturn: <> */
 import type { Appointment, Conflict, DayRule, GeneralRules, Service, TimeWindow } from "../types";
 
 export const toMin = (t: string) => {
@@ -35,7 +36,7 @@ export function validateWindows(windows: TimeWindow[]): string | null {
 
 const endOf = (a: Appointment, services: Service[]) => {
   const s = services.find((x) => x.id === a.serviceId);
-  return toMin(a.start) + (s?.durationMin ?? 0);
+  return toMin(a.start) + (a.durationMin ?? s?.durationMin ?? 0);
 };
 
 /** Procura conflitos: fora do horário, dia fechado e sobreposição (considerando o intervalo). */
@@ -93,7 +94,7 @@ export function generateGrid(rules: DayRule[], services: Service[], general: Gen
       let cursor = toMin(w.start);
       const end = toMin(w.end);
       let skip = false; // pula de 2 em 2 slots para a grade não ficar lotada
-      for (;;) {
+      for (; ;) {
         const svc = active[(n + r.day) % active.length];
         if (cursor + svc.durationMin > end) break;
         if (!skip) result.push({ id: uid(), day: r.day, start: toHHMM(cursor), serviceId: svc.id });
@@ -104,4 +105,13 @@ export function generateGrid(rules: DayRule[], services: Service[], general: Gen
     }
   }
   return result;
+}
+
+/** Aplica uma exceção somente à data de domingo selecionada. */
+export function rulesForSunday(rules: DayRule[], date: string): DayRule[] {
+  return rules.map(r => {
+    if (r.day !== 0) return r;
+    const windows = (r.exceptions ?? []).filter(e => e.date === date && date !== "");
+    return { ...r, open: windows.length > 0, windows };
+  });
 }

@@ -1,2 +1,7 @@
 .env
 node_modules
+web/data/
+api/.agents
+api/.claude
+api/.windsurf
+api/skills-lock.json

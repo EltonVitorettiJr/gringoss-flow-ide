@@ -1,9 +1,9 @@
-import { BusinessRule } from "../prisma/index.js";
+import type { BusinessRule } from "../prisma/index.js";
 
 // Formatação para strings
 export const formatTime = (date: string | null): string | null => {
   if (!date) return null;
-  return date.substring(11, 16);
+  return /^\d{2}:\d{2}/.test(date) ? date.slice(0, 5) : date.substring(11, 16);
 };
 
 // Formatação para objetos

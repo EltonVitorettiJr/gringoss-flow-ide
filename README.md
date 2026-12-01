@@ -10,7 +10,7 @@
 ![Supabase](https://img.shields.io/badge/Supabase-3ECF8E?style=for-the-badge&logo=supabase&logoColor=white)
 ![Figma](https://img.shields.io/badge/Figma-F24E1E?style=for-the-badge&logo=figma&logoColor=white)
 
-*Projeto de Extensão · Ciências da Computação EAD · UNISAGRADO*
+_Projeto de Extensão · Ciências da Computação EAD · UNISAGRADO_
 
 </div>
 
@@ -24,10 +24,10 @@ A **Agenda Rules IDE** é uma IDE web onde o gestor configura, de forma visual, 
 
 ## 🤝 Instituição parceira
 
-| | |
-|---|---|
-| **Parceiro** | Barbearia Gringoss |
-| **Segmento** | Beleza e estética |
+|                         |                                   |
+| ----------------------- | --------------------------------- |
+| **Parceiro**            | Barbearia Gringoss                |
+| **Segmento**            | Beleza e estética                 |
 | **Público beneficiado** | O gestor do salão e seus clientes |
 
 ## 🎯 Objetivo
@@ -72,11 +72,11 @@ npm run dev
 
 ## 👥 Equipe
 
-| Nome | Papel |
-|---|---|
-| Elton Antônio Vitoretti Junior | Contato com o parceiro, validação e relatório final |
-| Gabriela Vitória da Silva | Front-end e prototipação |
-| Demais integrantes | Modelagem, desenvolvimento da interface e lógica de regras |
+| Nome                           | Papel                                                      |
+| ------------------------------ | ---------------------------------------------------------- |
+| Elton Antônio Vitoretti Junior | Contato com o parceiro, validação e relatório final        |
+| Gabriela Vitória da Silva      | Front-end e prototipação                                   |
+| Demais integrantes             | Modelagem, desenvolvimento da interface e lógica de regras |
 
 
 ## 🏫 Instituição de ensino

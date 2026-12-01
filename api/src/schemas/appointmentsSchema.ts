@@ -24,6 +24,8 @@ export const deleteAppointmentSchema = z.object({
 });
 
 export const listAppointmentsSchema = z.object({
-  // Regex simples para garantir que a consulta por data só receba YYYY-MM-DD
-  date: z.string().trim().regex(/^\d{4}-\d{2}-\d{2}$/, 'Formato de data inválido. Use YYYY-MM-DD.').optional(),
+  // Valida formato YYYY-MM-DD e existência real da data no calendário
+  date: z.iso.date('Formato de data inválido. Use YYYY-MM-DD.').optional(),
+  page: z.coerce.number().int('A página deve ser um número inteiro.').min(1, 'A página mínima é 1.').default(1),
+  limit: z.coerce.number().int('O limite deve ser um número inteiro.').min(1, 'O limite mínimo é 1.').max(100, 'O limite máximo por página é 100.').default(50),
 });

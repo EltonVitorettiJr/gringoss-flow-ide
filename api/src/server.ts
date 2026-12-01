@@ -4,6 +4,7 @@ import swagger from '@fastify/swagger';
 import swaggerUi from '@fastify/swagger-ui';
 import Fastify from 'fastify';
 import { jsonSchemaTransform, serializerCompiler, validatorCompiler } from 'fastify-type-provider-zod';
+import { disconnectPrisma } from './lib/prisma.js';
 import { appRoutes } from './routes/index.js';
 
 const app = Fastify({ logger: true });
@@ -26,6 +27,7 @@ app.register(swagger, {
           type: 'apiKey',
           name: 'x-api-key',
           in: 'header',
+          description: 'Use ADMIN_API_KEY para operações administrativas/leitura completa com PII, ou CLIENT_API_KEY para criar agendamentos.',
         },
       },
     },
@@ -40,15 +42,29 @@ app.register(swaggerUi, {
 });
 
 // 4. Middlewares de infraestrutura
-app.register(cors, {
-  origin: true,
-  methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
-  allowedHeaders: ['Content-Type', 'x-api-key'],
-});
+app.register(cors, { origin: true });
 app.register(rateLimit, { max: 100, timeWindow: '1 minute' });
 
 // 5. REGISTRA AS ROTAS POR ÚLTIMO
 app.register(appRoutes, { prefix: '/api/v1' });
+
+app.addHook('onClose', async () => {
+  await disconnectPrisma();
+});
+
+const shutdown = async (signal: string) => {
+  app.log.info(`Recebido ${signal}, encerrando servidor...`);
+  try {
+    await app.close();
+    process.exit(0);
+  } catch (err) {
+    app.log.error(err);
+    process.exit(1);
+  }
+};
+
+process.once('SIGINT', () => void shutdown('SIGINT'));
+process.once('SIGTERM', () => void shutdown('SIGTERM'));
 
 const start = async () => {
   try {

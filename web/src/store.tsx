@@ -1,197 +1,308 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
-import { api, apiEnabled, routes, unwrapList } from "./api";
-import { rulesFromApi, ruleToPayload, servicesFromApi, type ApiRule, type ApiService } from "./lib/mappers";
-import { seedAppointments, seedGeneral, seedRules, seedServices } from "./lib/seed";
-import { uid } from "./lib/schedule";
+import {
+  createContext,
+  type ReactNode,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
+import { request } from "./http";
+import { seedGeneral, seedRules, seedServices } from "./lib/seed";
 import type { Appointment, DayRule, GeneralRules, Service } from "./types";
 
-type Toast = { id: number; text: string; kind: "ok" | "error" } | null;
-type Status = "loading" | "ready" | "error";
-export type ServiceInput = { id?: string; name: string; durationMin: number; price: number };
-
-type Store = {
-  status: Status;
-  reload: () => Promise<void>;
+type Data = {
   rules: DayRule[];
   services: Service[];
   general: GeneralRules;
   appointments: Appointment[];
+};
+
+type ToastKind = "ok" | "error";
+
+type Toast = {
+  id: number;
+  text: string;
+  kind: ToastKind;
+} | null;
+
+type StoreStatus = "loading" | "ready" | "error";
+
+export type ServiceInput = {
+  id?: string;
+  name: string;
+  durationMin: number;
+  price: number;
+};
+
+type Store = Data & {
+  admin: boolean;
+  login: (u: string, p: string) => Promise<void>;
+  logout: () => Promise<void>;
+  status: StoreStatus;
+  reload: () => Promise<void>;
+  toast: Toast;
+  notify: (text: string, kind?: ToastKind) => void;
   saveRules: (r: DayRule[]) => Promise<boolean>;
   saveService: (s: ServiceInput) => Promise<boolean>;
   deleteService: (id: string) => Promise<boolean>;
-  setServiceActive: (id: string, active: boolean) => void;
-  saveGeneral: (g: GeneralRules) => void;
-  setAppointments: (a: Appointment[]) => void;
-  toast: Toast;
-  notify: (text: string, kind?: "ok" | "error") => void;
+  setServiceActive: (id: string, active: boolean) => Promise<boolean>;
+  saveGeneral: (g: GeneralRules) => Promise<boolean>;
+  cancelBooking: (id: string) => Promise<boolean>;
 };
 
-const Ctx = createContext<Store | null>(null);
-const prefix = apiEnabled ? "gringoss:api:" : "gringoss:";
+const PRIVATE_ROUTES: ReadonlySet<string> = new Set([
+  "/admin",
+  "/agenda",
+  "/horarios",
+  "/servicos",
+  "/simulacao",
+]);
 
-function usePersisted<T>(key: string, initial: T) {
-  const [value, setValue] = useState<T>(() => {
-    try {
-      const raw = localStorage.getItem(prefix + key);
-      return raw ? (JSON.parse(raw) as T) : initial;
-    } catch {
-      return initial;
-    }
-  });
-  useEffect(() => {
-    try {
-      localStorage.setItem(prefix + key, JSON.stringify(value));
-    } catch {
-      /* armazenamento indisponível: segue só em memória */
-    }
-  }, [key, value]);
-  return [value, setValue] as const;
+const TOAST_DURATION_MS = 3600;
+const FOCUS_REFETCH_COOLDOWN_MS = 15_000;
+
+const INITIAL_DATA: Data = {
+  rules: seedRules,
+  services: seedServices,
+  general: seedGeneral,
+  appointments: [],
+};
+
+const EMPTY_FALLBACK_DATA: Data = {
+  rules: seedRules,
+  services: [],
+  general: seedGeneral,
+  appointments: [],
+};
+
+function isPrivateRoute(pathname: string): boolean {
+  return PRIVATE_ROUTES.has(pathname);
 }
 
+function areRulesEqual(previous: DayRule[], next: DayRule[]): boolean {
+  return JSON.stringify(previous) === JSON.stringify(next);
+}
+
+function getSafeErrorMessage(error: unknown, fallback: string): string {
+  if (error instanceof Error && error.message.trim().length > 0) {
+    return error.message;
+  }
+  return fallback;
+}
+
+const Ctx = createContext<Store | null>(null);
+
 export function StoreProvider({ children }: { children: ReactNode }) {
-  const [rules, setRules] = useState<DayRule[]>(apiEnabled ? [] : seedRules);
-  const [baseServices, setBaseServices] = useState<Service[]>(apiEnabled ? [] : seedServices);
-  const [activeMap, setActiveMap] = usePersisted<Record<string, boolean>>("serviceActive", {});
-  const [general, setGeneral] = usePersisted<GeneralRules>("general", seedGeneral);
-  const [appointments, setAppointments] = usePersisted<Appointment[]>("appointments", seedAppointments);
-  const [status, setStatus] = useState<Status>(apiEnabled ? "loading" : "ready");
+  const [data, setData] = useState<Data>(INITIAL_DATA);
+  const [admin, setAdmin] = useState<boolean>(false);
+  const [status, setStatus] = useState<StoreStatus>("loading");
   const [toast, setToast] = useState<Toast>(null);
 
-  // Modo local: regras e serviços também persistem no navegador.
-  const [localRules, setLocalRules] = usePersisted<DayRule[]>("rules", seedRules);
-  const [localServices, setLocalServices] = usePersisted<Service[]>("services", seedServices);
-  useEffect(() => { if (!apiEnabled) setRules(localRules); }, [localRules]);
-  useEffect(() => { if (!apiEnabled) setBaseServices(localServices); }, [localServices]);
+  const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const reloadPromiseRef = useRef<Promise<void> | null>(null);
+  const pendingReloadRef = useRef<boolean>(false);
+  const lastSyncAtRef = useRef<number>(0);
 
-  const notify = useCallback((text: string, kind: "ok" | "error" = "ok") => {
+  const notify = useCallback((text: string, kind: ToastKind = "ok") => {
+    if (toastTimerRef.current !== null) {
+      clearTimeout(toastTimerRef.current);
+    }
+
     const id = Date.now();
     setToast({ id, text, kind });
-    window.setTimeout(() => setToast((t) => (t?.id === id ? null : t)), 3600);
+
+    toastTimerRef.current = setTimeout(() => {
+      setToast((current) => (current?.id === id ? null : current));
+      toastTimerRef.current = null;
+    }, TOAST_DURATION_MS);
   }, []);
 
-  const reload = useCallback(async () => {
-    if (!apiEnabled) return;
-    try {
-      const [r, s] = await Promise.all([api.get<unknown>(routes.rules), api.get<unknown>(routes.services)]);
-      setRules(rulesFromApi(unwrapList<ApiRule>(r, ["rules"])));
-      setBaseServices(servicesFromApi(unwrapList<ApiService>(s, ["services"])));
-      setStatus("ready");
-    } catch {
-      setStatus((cur) => (cur === "ready" ? cur : "error"));
-      notify("Não consegui falar com a API. Ela está rodando?", "error");
+  useEffect(() => {
+    return () => {
+      if (toastTimerRef.current !== null) {
+        clearTimeout(toastTimerRef.current);
+      }
+    };
+  }, []);
+
+  const reload = useCallback(async (): Promise<void> => {
+    if (reloadPromiseRef.current) {
+      pendingReloadRef.current = true;
+      return reloadPromiseRef.current;
     }
-  }, [notify]);
+
+    const run = (async () => {
+      try {
+        do {
+          pendingReloadRef.current = false;
+          const session = await request<{ admin: boolean }>("session");
+          const privateView =
+            session.admin && isPrivateRoute(window.location.pathname);
+          const next = await request<Data>(privateView ? "admin" : "public");
+
+          setAdmin(session.admin);
+          setData((old) => ({
+            rules: areRulesEqual(old.rules, next.rules)
+              ? old.rules
+              : next.rules,
+            services: next.services,
+            general: next.general,
+            appointments: next.appointments,
+          }));
+          setStatus("ready");
+          lastSyncAtRef.current = Date.now();
+        } while (pendingReloadRef.current);
+      } catch {
+        setStatus("error");
+        setAdmin(false);
+        setData(EMPTY_FALLBACK_DATA);
+      } finally {
+        pendingReloadRef.current = false;
+        reloadPromiseRef.current = null;
+      }
+    })();
+
+    reloadPromiseRef.current = run;
+    return run;
+  }, []);
 
   useEffect(() => {
     void reload();
+
+    const handleVisibilityChange = () => {
+      const isVisible = document.visibilityState === "visible";
+      const cooldownElapsed =
+        Date.now() - lastSyncAtRef.current >= FOCUS_REFETCH_COOLDOWN_MS;
+
+      if (isVisible && cooldownElapsed && !reloadPromiseRef.current) {
+        void reload();
+      }
+    };
+
+    document.addEventListener("visibilitychange", handleVisibilityChange);
+    return () => {
+      document.removeEventListener("visibilitychange", handleVisibilityChange);
+    };
   }, [reload]);
 
-  const services = useMemo(
-    () => baseServices.map((s) => ({ ...s, active: activeMap[s.id] ?? s.active })),
-    [baseServices, activeMap],
+  const login = useCallback(
+    async (username: string, password: string) => {
+      const normalizedUser = username.trim();
+      if (!normalizedUser || !password) {
+        throw new Error("Informe usuário e senha.");
+      }
+
+      try {
+        await request("login", "POST", {
+          username: normalizedUser,
+          password,
+        });
+        await reload();
+      } catch (error: unknown) {
+        throw new Error(
+          getSafeErrorMessage(error, "Não foi possível realizar o login."),
+        );
+      }
+    },
+    [reload],
   );
 
-  const fail = useCallback(
-    async (e: unknown) => {
-      notify(e instanceof Error ? e.message : "Algo deu errado.", "error");
+  const logout = useCallback(async () => {
+    try {
+      await request("logout", "POST", {});
+    } catch (error: unknown) {
+      notify(getSafeErrorMessage(error, "Erro ao encerrar a sessão."), "error");
+    } finally {
+      setAdmin(false);
+      setData(EMPTY_FALLBACK_DATA);
       await reload();
-      return false;
+    }
+  }, [notify, reload]);
+
+  const action = useCallback(
+    async (path: string, method: string, body: unknown): Promise<boolean> => {
+      try {
+        await request(path, method, body);
+        await reload();
+        return true;
+      } catch (error: unknown) {
+        notify(getSafeErrorMessage(error, "Erro ao salvar."), "error");
+        return false;
+      }
     },
     [notify, reload],
   );
 
   const saveRules = useCallback(
-    async (draft: DayRule[]) => {
-      if (!apiEnabled) {
-        setLocalRules(draft);
-        return true;
-      }
-      try {
-        for (const d of draft) {
-          const cur = rules.find((r) => r.day === d.day);
-          const id = cur?.ruleId;
-          if (!d.open) {
-            if (id) await api.del(`${routes.rules}/${id}`);
-            continue;
-          }
-          const payload = ruleToPayload(d);
-          const hadBreak = (cur?.windows.length ?? 0) > 1;
-          const hasBreak = d.windows.length > 1;
-          if (!id) {
-            await api.post(routes.rules, payload);
-          } else if (hadBreak && !hasBreak) {
-            // A API não aceita limpar a pausa via PUT (campo opcional, não nulo): recria a regra.
-            await api.del(`${routes.rules}/${id}`);
-            await api.post(routes.rules, payload);
-          } else {
-            await api.put(`${routes.rules}/${id}`, payload);
-          }
-        }
-        await reload();
-        return true;
-      } catch (e) {
-        return fail(e);
-      }
-    },
-    [rules, reload, fail, setLocalRules],
+    (rules: DayRule[]) => action("rules", "PUT", rules),
+    [action],
   );
-
   const saveService = useCallback(
-    async (s: ServiceInput) => {
-      if (!apiEnabled) {
-        setLocalServices((cur) =>
-          s.id
-            ? cur.map((x) => (x.id === s.id ? { ...x, name: s.name, durationMin: s.durationMin, price: s.price } : x))
-            : [...cur, { id: uid(), name: s.name, durationMin: s.durationMin, price: s.price, active: true }],
-        );
-        return true;
-      }
-      try {
-        const body = { name: s.name, durationMinutes: s.durationMin, price: s.price };
-        if (s.id) await api.put(`${routes.services}/${s.id}`, body);
-        else await api.post(routes.services, body);
-        await reload();
-        return true;
-      } catch (e) {
-        return fail(e);
-      }
-    },
-    [reload, fail, setLocalServices],
+    (service: ServiceInput) => action("service", "POST", service),
+    [action],
   );
-
   const deleteService = useCallback(
-    async (id: string) => {
-      if (!apiEnabled) {
-        setLocalServices((cur) => cur.filter((x) => x.id !== id));
-        return true;
-      }
-      try {
-        await api.del(`${routes.services}/${id}`);
-        await reload();
-        return true;
-      } catch {
-        notify("Não foi possível excluir. Se houver agendamentos com este serviço, desative-o em vez de excluir.", "error");
-        return false;
-      }
-    },
-    [reload, notify, setLocalServices],
+    (id: string) => action("service-delete", "POST", { id }),
+    [action],
+  );
+  const setServiceActive = useCallback(
+    (id: string, active: boolean) =>
+      action("service-active", "PUT", { id, active }),
+    [action],
+  );
+  const saveGeneral = useCallback(
+    (general: GeneralRules) => action("general", "PUT", general),
+    [action],
+  );
+  const cancelBooking = useCallback(
+    (id: string) => action("cancel", "POST", { id }),
+    [action],
   );
 
   const value = useMemo<Store>(
     () => ({
-      status, reload, rules, services, general, appointments, toast, notify,
-      setAppointments, saveRules, saveService, deleteService,
-      setServiceActive: (id, active) => setActiveMap((m) => ({ ...m, [id]: active })),
-      saveGeneral: (g) => setGeneral(g),
+      ...data,
+      admin,
+      login,
+      logout,
+      status,
+      reload,
+      toast,
+      notify,
+      saveRules,
+      saveService,
+      deleteService,
+      setServiceActive,
+      saveGeneral,
+      cancelBooking,
     }),
-    [status, reload, rules, services, general, appointments, toast, notify, setAppointments, saveRules, saveService, deleteService, setActiveMap, setGeneral],
+    [
+      data,
+      admin,
+      login,
+      logout,
+      status,
+      reload,
+      toast,
+      notify,
+      saveRules,
+      saveService,
+      deleteService,
+      setServiceActive,
+      saveGeneral,
+      cancelBooking,
+    ],
   );
 
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }
 
-export function useStore() {
-  const v = useContext(Ctx);
-  if (!v) throw new Error("useStore fora do StoreProvider");
-  return v;
+export function useStore(): Store {
+  const value = useContext(Ctx);
+  if (!value) {
+    throw new Error("useStore fora do StoreProvider");
+  }
+  return value;
 }

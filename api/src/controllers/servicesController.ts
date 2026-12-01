@@ -1,13 +1,13 @@
 import type { FastifyReply, FastifyRequest } from "fastify";
-import { z } from "zod";
+import type { z } from "zod";
 import { prisma } from "../lib/prisma.js";
-import { Prisma } from "../prisma/index.js";
-import {
+import type {
   createServiceSchema,
   deleteServiceSchema,
   editServiceBodySchema,
-  editServiceParamsSchema
+  editServiceParamsSchema,
 } from "../schemas/servicesSchema.js";
+import { isPrismaErrorCode } from "../utils/prismaError.js";
 
 type CreateServiceBody = z.infer<typeof createServiceSchema>;
 type DeleteServiceParams = z.infer<typeof deleteServiceSchema>;
@@ -15,7 +15,10 @@ type EditServiceParams = z.infer<typeof editServiceParamsSchema>;
 type EditServiceBody = z.infer<typeof editServiceBodySchema>;
 
 export class ServiceController {
-  public async listServices(request: FastifyRequest, reply: FastifyReply): Promise<FastifyReply> {
+  public async listServices(
+    request: FastifyRequest,
+    reply: FastifyReply,
+  ): Promise<FastifyReply> {
     try {
       const services = await prisma.service.findMany({
         orderBy: { id: "asc" },
@@ -24,13 +27,15 @@ export class ServiceController {
       return reply.status(200).send(services);
     } catch (error) {
       request.log.error(error);
-      return reply.status(500).send({ error: 'Erro ao buscar o catálogo de serviços.' });
+      return reply
+        .status(500)
+        .send({ error: "Erro ao buscar o catálogo de serviços." });
     }
   }
 
   public async createService(
     request: FastifyRequest<{ Body: CreateServiceBody }>,
-    reply: FastifyReply
+    reply: FastifyReply,
   ): Promise<FastifyReply> {
     try {
       const data = request.body;
@@ -39,13 +44,13 @@ export class ServiceController {
       return reply.status(201).send(newService);
     } catch (error) {
       request.log.error(error);
-      return reply.status(500).send({ error: 'Erro ao criar serviço.' });
+      return reply.status(500).send({ error: "Erro ao criar serviço." });
     }
   }
 
   public async deleteService(
     request: FastifyRequest<{ Params: DeleteServiceParams }>,
-    reply: FastifyReply
+    reply: FastifyReply,
   ): Promise<FastifyReply> {
     try {
       const { id } = request.params;
@@ -55,7 +60,9 @@ export class ServiceController {
       });
 
       if (!service) {
-        return reply.status(404).send({ error: 'Serviço não encontrado na base de dados.' });
+        return reply
+          .status(404)
+          .send({ error: "Serviço não encontrado na base de dados." });
       }
 
       await prisma.service.delete({
@@ -65,22 +72,26 @@ export class ServiceController {
       return reply.status(204).send();
     } catch (error) {
       // Interceptação de Erros Conhecidos do Prisma
-      if (error instanceof Prisma.PrismaClientKnownRequestError) {
-        if (error.code === 'P2003') {
-          return reply.status(409).send({
-            error: 'Conflito de integridade. Este serviço não pode ser excluído pois existem agendamentos vinculados a ele.'
-          });
-        }
+      if (isPrismaErrorCode(error, "P2003")) {
+        return reply.status(409).send({
+          error:
+            "Conflito de integridade. Este serviço não pode ser excluído pois existem agendamentos vinculados a ele.",
+        });
       }
 
       request.log.error(error);
-      return reply.status(500).send({ error: 'Erro interno ao cancelar serviço.' });
+      return reply
+        .status(500)
+        .send({ error: "Erro interno ao cancelar serviço." });
     }
   }
 
   public async updateService(
-    request: FastifyRequest<{ Params: EditServiceParams; Body: EditServiceBody }>,
-    reply: FastifyReply
+    request: FastifyRequest<{
+      Params: EditServiceParams;
+      Body: EditServiceBody;
+    }>,
+    reply: FastifyReply,
   ): Promise<FastifyReply> {
     try {
       const { id } = request.params;
@@ -91,7 +102,9 @@ export class ServiceController {
       });
 
       if (!service) {
-        return reply.status(404).send({ error: 'Serviço não encontrado na base de dados.' });
+        return reply
+          .status(404)
+          .send({ error: "Serviço não encontrado na base de dados." });
       }
 
       const updatedService = await prisma.service.update({
@@ -102,7 +115,7 @@ export class ServiceController {
       return reply.status(200).send(updatedService);
     } catch (error) {
       request.log.error(error);
-      return reply.status(500).send({ error: 'Erro ao atualizar serviço.' });
+      return reply.status(500).send({ error: "Erro ao atualizar serviço." });
     }
   }
 }

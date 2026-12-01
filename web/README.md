@@ -1,55 +1,11 @@
-# Gringoss Flow IDE — Front-end (web)
+# Gringoss — versão 11
 
-Interface React + TypeScript (Vite) para configurar as regras de agendamento da Barbearia Gringoss.
-Telas: **Regras de horário**, **Serviços** (com regras gerais) e **Simulação da agenda**.
+Execute `npm install` na raiz, depois `cd web` e `npm run dev`. Requer Node.js 22.13+ com SQLite integrado.
 
-## Como rodar
+Acesso público: `/`. Administrador: `/admin`, usuário `admin`. A senha de demonstração combinada é inicializada automaticamente se `web/data/admin.json` não existir. A senha existente é preservada. Não é necessário executar `setup:admin` a cada inicialização.
 
-```bash
-cd web
-npm install
-cp .env.example .env   # deixe VITE_API_URL vazio para usar só dados locais
-npm run dev            # http://localhost:5173
-```
+**Antes de publicar:** não use a senha padrão. Defina `GRINGOSS_ADMIN_PASSWORD` no ambiente do servidor antes da primeira inicialização (mínimo 12 caracteres) ou, com o servidor desligado, remova apenas `web/data/admin.json` e execute `npm run setup:admin` dentro de `web`. Invalide sessões antigas antes de disponibilizar publicamente. Use HTTPS e um servidor de produção adequado.
 
-Sem `VITE_API_URL`, os dados ficam no `localStorage` do navegador (com os mesmos valores do protótipo).
-Com a API configurada, o front lê e grava via `src/api.ts`.
+Preserve a pasta `web/data` entre versões para manter os agendamentos e a senha. Não publique essa pasta nem arquivos de configuração privados.
 
-## Conectar com a API (pasta `/api`)
-
-1. Suba o banco e a API (passos do README da pasta `api`): `docker-compose up -d`, `npx prisma migrate dev`, `npm run dev`.
-2. No `web/.env`: `VITE_API_URL=http://localhost:3000` e `VITE_API_KEY` igual ao `API_KEY` da API.
-3. A API precisa liberar CORS para `http://localhost:5173` (plugin `@fastify/cors`, com métodos GET, POST, PUT, DELETE e o header `x-api-key`).
-
-Como o front se encaixa no banco:
-
-| Front | API |
-|---|---|
-| Dia aberto com 1 ou 2 janelas | `BusinessRule` (uma linha por dia): `openTime`, `closeTime` e, se houver 2 janelas, `breakStart`/`breakEnd` |
-| Dia fechado | sem linha em `BusinessRule` (a linha é apagada) |
-| Serviços | `Service` (`name`, `durationMinutes`, `price`) |
-| Status ativo/inativo do serviço | **só no navegador** (a API não tem esse campo) |
-| Regras gerais (intervalo, antecedência, limite, máx./dia) | **só no navegador** (a API não tem esse modelo) |
-| Simulação da agenda | local, não grava agendamentos no banco |
-
-Limite: a API guarda **uma pausa por dia**, então o front aceita até 2 janelas por dia.
-
-## Estrutura
-
-```
-src/
-  api.ts            cliente HTTP (fetch) e rotas /rules, /services, /appointments
-  store.tsx         estado global + persistência
-  types.ts
-  lib/schedule.ts   validação de janelas, detecção de conflitos, geração de grade
-  lib/mappers.ts    converte dados da API <-> front
-  lib/seed.ts       dados iniciais (iguais ao protótipo)
-  components/       Layout, Toggle, PageHeader
-  pages/            HorariosPage, ServicosPage, SimulacaoPage
-```
-
-## Regras implementadas
-
-- Janelas por dia: sem sobreposição e com início antes do fim.
-- Conflito na simulação: serviço termina + intervalo > início do próximo, ou fora das janelas/dia fechado.
-- "Gerar grade" preenche as janelas com os serviços ativos respeitando o intervalo.
+Os cartões públicos usam ilustrações SVG locais e não dependem de imagens externas.
